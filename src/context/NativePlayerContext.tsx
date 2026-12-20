@@ -100,13 +100,6 @@ export function NativePlayerProvider({ children }: { children: React.ReactNode }
   const isPipRef = useRef(false);
   const endedRef = useRef(false);
   const finishingRef = useRef(false);
-  /**
-   * Builds the current item's stream URL, for this iPhone or for an AirPlay receiver.
-   * With AirPlay the receiver fetches the stream itself and many (Apple TV HD, smart
-   * TVs) can't play the HEVC / HDR or fMP4 segments meant for the iPhone.
-   */
-  const streamUrlRef = useRef<((airPlay: boolean) => string) | null>(null);
-  const airPlayStreamRef = useRef(false);
 
   // The app is portrait-only; only the player (below) switches to landscape
   useEffect(() => {
@@ -128,17 +121,12 @@ export function NativePlayerProvider({ children }: { children: React.ReactNode }
       const streams = item.MediaSources?.[0]?.MediaStreams || [];
       const defaults = JellyfinService.pickDefaultStreams(streams);
 
-      const buildUrl = (airPlay: boolean) =>
-        JellyfinService.getStreamUrl(session.serverUrl, itemId, session.token, {
-          audioStreamIndex: defaults.audioStreamIndex,
-          subtitleStreamIndex: defaults.subtitleStreamIndex,
-          subtitleMethod: defaults.subtitleMethod,
-          maxStreamingBitrate: bitrate,
-          airPlay,
-        });
-      // Already on AirPlay (e.g. the route stayed on the TV): start straight in a format it plays
-      const startOnAirPlay = player.isExternalPlaybackActive;
-      const uri = buildUrl(startOnAirPlay);
+      const uri = JellyfinService.getStreamUrl(session.serverUrl, itemId, session.token, {
+        audioStreamIndex: defaults.audioStreamIndex,
+        subtitleStreamIndex: defaults.subtitleStreamIndex,
+        subtitleMethod: defaults.subtitleMethod,
+        maxStreamingBitrate: bitrate,
+      });
 
       const sessionId = ++sessionIdRef.current;
       sessionRef.current = session;
@@ -151,8 +139,6 @@ export function NativePlayerProvider({ children }: { children: React.ReactNode }
       isPipRef.current = false;
       endedRef.current = false;
       finishingRef.current = false;
-      streamUrlRef.current = buildUrl;
-      airPlayStreamRef.current = startOnAirPlay;
       activeRef.current = true;
 
       player.staysActiveInBackground = true;
@@ -283,25 +269,6 @@ export function NativePlayerProvider({ children }: { children: React.ReactNode }
         lastTicksRef.current = ticks;
         lastSyncedTicksRef.current = ticks;
         JellyfinService.reportPlaybackProgress(s, item.Id, ticks, !isPlaying);
-      }),
-      player.addListener("isExternalPlaybackActiveChange", ({ isExternalPlaybackActive }) => {
-        const s = sessionRef.current;
-        const item = itemRef.current;
-        const buildUrl = streamUrlRef.current;
-        if (!isExternalPlaybackActive || !activeRef.current || finishingRef.current) return;
-        if (!s || !item || !buildUrl || airPlayStreamRef.current) return;
-        airPlayStreamRef.current = true;
-        // Reload the same position in the AirPlay-safe format; seekToResume runs again on load
-        const currentSec = player.currentTime || 0;
-        resumeTicksRef.current = Math.round(currentSec * TICKS_PER_SECOND) || lastTicksRef.current;
-        hasSeekedRef.current = false;
-        const sessionId = sessionIdRef.current;
-        player
-          .replaceAsync({ uri: buildUrl(true), metadata: buildMetadata(s, item) })
-          .then(() => {
-            if (activeRef.current && sessionIdRef.current === sessionId) player.play();
-          })
-          .catch((e) => console.error("Errore cambio stream AirPlay:", e));
       }),
       player.addListener("playToEnd", () => {
         if (!activeRef.current) return;
