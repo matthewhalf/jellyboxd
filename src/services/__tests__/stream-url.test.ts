@@ -30,3 +30,23 @@ describe("getStreamUrl", () => {
     expect(p.get("h264-videorangetype")).toBe("SDR");
   });
 });
+
+describe("getStreamUrl for AirPlay", () => {
+  it("uses MPEG-TS segments with SDR H.264 + AAC, which every receiver plays", () => {
+    const p = params(JellyfinService.getStreamUrl("http://srv", "abc", "tok", { airPlay: true }));
+    expect(p.get("SegmentContainer")).toBeNull();
+    expect(p.get("VideoCodec")).toBe("h264");
+    expect(p.get("h264-videorangetype")).toBe("SDR");
+    expect(p.get("AudioCodec")).toBe("aac");
+    expect(p.get("AllowVideoStreamCopy")).toBeNull();
+    expect(p.get("MaxHeight")).toBe("1080");
+    expect(p.get("MaxStreamingBitrate")).toBe("20000000");
+  });
+
+  it("keeps a lower capped preset", () => {
+    const p = params(
+      JellyfinService.getStreamUrl("http://srv", "abc", "tok", { airPlay: true, maxStreamingBitrate: 4000000 })
+    );
+    expect(p.get("MaxStreamingBitrate")).toBe("4000000");
+  });
+});

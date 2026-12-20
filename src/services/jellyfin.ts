@@ -171,6 +171,8 @@ const HOME_ITEM_FIELDS =
 const HLS_AUDIO_CODECS = "aac,ac3,eac3,mp3";
 /** HEVC dynamic ranges iPhones play natively, so Jellyfin can copy them without tone mapping. */
 const HEVC_RANGE_TYPES = "SDR,HDR10,HDR10Plus,HLG,DOVI,DOVIWithHDR10,DOVIWithHLG,DOVIWithSDR";
+/** Upper bound of AirPlay streams, enough for 1080p H.264. */
+const AIRPLAY_MAX_BITRATE = 20000000;
 
 export class JellyfinService {
   /** Identifies this installation; the DeviceId actually sent is derived from it per server address. */
@@ -689,6 +691,12 @@ export class JellyfinService {
       subtitleStreamIndex?: number;
       subtitleMethod?: SubtitleMethod;
       maxStreamingBitrate?: number;
+      /**
+       * Stream for an AirPlay receiver, which fetches it itself: SDR H.264 + AAC in MPEG-TS
+       * segments. Smart TVs with AirPlay load fMP4 segments forever, so the format is the
+       * one every receiver plays rather than the one this iPhone prefers.
+       */
+      airPlay?: boolean;
     }
   ): string {
     if (isDemoServerUrl(serverUrl)) return DEMO_STREAMS[itemId] ?? DEMO_STREAMS["demo-movie-bbb"];
@@ -702,10 +710,17 @@ export class JellyfinService {
     if (options?.subtitleMethod) {
       url += `&SubtitleMethod=${options.subtitleMethod}`;
     }
+    const bitrate = options?.maxStreamingBitrate ?? 0;
+    if (options?.airPlay) {
+      // Default MPEG-TS segments; 1080p at most, whatever the preset
+      const maxBitrate = bitrate > 0 ? Math.min(bitrate, AIRPLAY_MAX_BITRATE) : AIRPLAY_MAX_BITRATE;
+      url += `&AudioCodec=aac&MaxStreamingBitrate=${maxBitrate}&VideoCodec=h264&h264-videorangetype=SDR`;
+      url += `&MaxWidth=1920&MaxHeight=1080`;
+      return url;
+    }
     // AVPlayer only plays HEVC (and so HDR / Dolby Vision) from fMP4 segments: in the default
     // MPEG-TS ones the video track is silently dropped and only the audio plays
     url += `&SegmentContainer=mp4&AudioCodec=${HLS_AUDIO_CODECS}`;
-    const bitrate = options?.maxStreamingBitrate ?? 0;
     if (bitrate > 0) {
       // Capped quality: a full transcode to SDR H.264, scaled down to the preset's resolution
       const height = bitrate >= 8000000 ? 1080 : bitrate >= 3000000 ? 720 : 480;

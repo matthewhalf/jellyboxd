@@ -15,13 +15,6 @@ const TICKS_PER_SECOND = 10000000;
 const SYNC_INTERVAL_TICKS = 2 * TICKS_PER_SECOND;
 /** Past this share of the runtime an item counts as watched. */
 const WATCHED_THRESHOLD = 0.92;
-/**
- * Bitrate requested while AirPlaying a Direct Play stream. With AirPlay the receiver
- * fetches the stream itself, and many (Apple TV HD, smart TVs) can't decode the HEVC /
- * HDR / Dolby Vision copied for the iPhone: they connect and stay black. This caps it
- * to SDR H.264 at 1080p, which every AirPlay receiver plays.
- */
-const AIRPLAY_BITRATE = 20000000;
 
 interface NativePlayerContextType {
   /** Opens the iOS native fullscreen player (AVPlayerViewController) for an item. */
@@ -107,9 +100,13 @@ export function NativePlayerProvider({ children }: { children: React.ReactNode }
   const isPipRef = useRef(false);
   const endedRef = useRef(false);
   const finishingRef = useRef(false);
-  /** Builds the stream URL of the current item for a given bitrate (0 = Direct Play). */
-  const streamUrlRef = useRef<((bitrate: number) => string) | null>(null);
-  const bitrateRef = useRef(0);
+  /**
+   * Builds the current item's stream URL, for this iPhone or for an AirPlay receiver.
+   * With AirPlay the receiver fetches the stream itself and many (Apple TV HD, smart
+   * TVs) can't play the HEVC / HDR or fMP4 segments meant for the iPhone.
+   */
+  const streamUrlRef = useRef<((airPlay: boolean) => string) | null>(null);
+  const airPlayStreamRef = useRef(false);
 
   // The app is portrait-only; only the player (below) switches to landscape
   useEffect(() => {
@@ -131,16 +128,17 @@ export function NativePlayerProvider({ children }: { children: React.ReactNode }
       const streams = item.MediaSources?.[0]?.MediaStreams || [];
       const defaults = JellyfinService.pickDefaultStreams(streams);
 
-      const buildUrl = (maxStreamingBitrate: number) =>
+      const buildUrl = (airPlay: boolean) =>
         JellyfinService.getStreamUrl(session.serverUrl, itemId, session.token, {
           audioStreamIndex: defaults.audioStreamIndex,
           subtitleStreamIndex: defaults.subtitleStreamIndex,
           subtitleMethod: defaults.subtitleMethod,
-          maxStreamingBitrate,
+          maxStreamingBitrate: bitrate,
+          airPlay,
         });
       // Already on AirPlay (e.g. the route stayed on the TV): start straight in a format it plays
-      const startBitrate = bitrate === 0 && player.isExternalPlaybackActive ? AIRPLAY_BITRATE : bitrate;
-      const uri = buildUrl(startBitrate);
+      const startOnAirPlay = player.isExternalPlaybackActive;
+      const uri = buildUrl(startOnAirPlay);
 
       const sessionId = ++sessionIdRef.current;
       sessionRef.current = session;
@@ -154,7 +152,7 @@ export function NativePlayerProvider({ children }: { children: React.ReactNode }
       endedRef.current = false;
       finishingRef.current = false;
       streamUrlRef.current = buildUrl;
-      bitrateRef.current = startBitrate;
+      airPlayStreamRef.current = startOnAirPlay;
       activeRef.current = true;
 
       player.staysActiveInBackground = true;
@@ -290,17 +288,16 @@ export function NativePlayerProvider({ children }: { children: React.ReactNode }
         const s = sessionRef.current;
         const item = itemRef.current;
         const buildUrl = streamUrlRef.current;
-        // Only Direct Play streams need swapping: capped presets are already SDR H.264
         if (!isExternalPlaybackActive || !activeRef.current || finishingRef.current) return;
-        if (!s || !item || !buildUrl || bitrateRef.current !== 0) return;
-        bitrateRef.current = AIRPLAY_BITRATE;
+        if (!s || !item || !buildUrl || airPlayStreamRef.current) return;
+        airPlayStreamRef.current = true;
         // Reload the same position in the AirPlay-safe format; seekToResume runs again on load
         const currentSec = player.currentTime || 0;
         resumeTicksRef.current = Math.round(currentSec * TICKS_PER_SECOND) || lastTicksRef.current;
         hasSeekedRef.current = false;
         const sessionId = sessionIdRef.current;
         player
-          .replaceAsync({ uri: buildUrl(AIRPLAY_BITRATE), metadata: buildMetadata(s, item) })
+          .replaceAsync({ uri: buildUrl(true), metadata: buildMetadata(s, item) })
           .then(() => {
             if (activeRef.current && sessionIdRef.current === sessionId) player.play();
           })
